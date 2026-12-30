@@ -1,16 +1,16 @@
 """
 Visual test for Phase 3 — RP name search (LAST FIRST) + HCAD fallback.
-Tests PATRICIA ADELE GODWIN from FRCL-2026-612.
-Run with: python test_bridge.py
+Pass the filings to check, as instrument number and grantor name pairs:
+    python test_bridge.py FRCL-2026-0001 "JANE ANN DOE"
 """
 import asyncio
+import sys
 from playwright.async_api import async_playwright
 from scrape_foreclosures import rp_fallback, to_last_first
 
 TEST_DOCS = [
-    {"instrument_number": "FRCL-2026-612",  "name": "PATRICIA ADELE GODWIN",   "property_address": "", "ocr_confidence": ""},
-    {"instrument_number": "FRCL-2026-1254", "name": "ELENA PATRICIA PUENTE",   "property_address": "", "ocr_confidence": ""},
-    {"instrument_number": "FRCL-2026-1355", "name": "CHRISTOPHER SHERMAN",     "property_address": "", "ocr_confidence": ""},
+    {"instrument_number": number, "name": name, "property_address": "", "ocr_confidence": ""}
+    for number, name in zip(sys.argv[1::2], sys.argv[2::2])
 ]
 
 async def main():

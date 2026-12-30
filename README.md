@@ -68,7 +68,7 @@ The core operator tool. A local web app where you manage seller leads, run AI-dr
 ```powershell
 set ANTHROPIC_API_KEY=sk-ant-xxxx
 python acquisitions_api.py
-# Open http://127.0.0.1:5001/
+# Open http://127.0.0.1:5001/ on the same computer (there is no login, so other devices can't connect)
 ```
 
 ---
@@ -103,6 +103,7 @@ Sends personalized SMS messages to skip-traced leads via the Twilio REST API.
 - Normalizes phone numbers to E.164 format
 - Sends via Twilio Messaging Service (direct REST, no SDK)
 - `TEST_MODE = True` by default — sends to your number only before going live
+- Skips numbers on the do-not-contact list, and numbers that already got the same message
 
 **Usage:**
 ```bash
@@ -127,25 +128,42 @@ set TWILIO_MESSAGING_SID=MGxxxx
 Flask webhook that receives incoming seller SMS replies via Twilio and responds automatically using Claude.
 
 **What it does:**
-- Classifies each reply as one of 5 labels: `INTERESTED` / `CALLBACK_REQUESTED` / `NEEDS_FOLLOWUP` / `NOT_INTERESTED` / `OPT_OUT`
+- Rejects any request to `/sms` that Twilio didn't sign, using `TWILIO_AUTH_TOKEN`
+- Catches clear opt-outs before calling Claude, adds the number to the do-not-contact list, and sends no reply
+- Classifies other replies as one of 5 labels: `INTERESTED` / `MAYBE` / `NOT_INTERESTED` / `DO_NOT_CONTACT` / `WRONG_NUMBER`
 - Generates a context-appropriate SMS reply (under 160 chars)
 - On `INTERESTED`: fires a Telegram notification with seller name, phone, and property address
+- If Claude can't classify a reply: sends nothing and alerts you to review it
 - Looks up lead details from the outreach CSV by phone number
 
 **Usage:**
 ```bash
 set ANTHROPIC_API_KEY=sk-ant-xxxx
+set TWILIO_AUTH_TOKEN=xxxx   # required, the server won't start without it
 set TELEGRAM_TOKEN=xxxx
 set TELEGRAM_CHAT_ID=xxxx
 python responder.py          # runs on port 5000
 ngrok http 5000              # expose publicly
 # Set Twilio webhook → https://your-ngrok-url/sms
+# If real texts are rejected with 403, set TWILIO_WEBHOOK_URL to that exact URL
 ```
 
 **Telegram bot setup (one-time):**
 1. Message `@BotFather` → `/newbot` → copy token
 2. Start a chat with your bot
 3. Visit `https://api.telegram.org/bot<TOKEN>/getUpdates` → copy `chat.id`
+
+---
+
+### `contact_safety.py` — Do-Not-Contact List
+
+Shared by every script above and by the lead scorer, so an opt-out seen by one stops them all. The list and the log of sent texts live in `contact_safety.db`, which git ignores. Back it up, and keep one copy: scripts run from another folder or computer won't see it.
+
+```bash
+python contact_safety.py list
+python contact_safety.py add "(713) 555-1234" --reason "asked by phone"
+python contact_safety.py remove "(713) 555-1234"   # only if they agree to be contacted again
+```
 
 ---
 
@@ -159,7 +177,7 @@ Offline batch scoring tool. No API calls. Runs against a CSV and outputs scored 
 python deal_intelligence.py --input foreclosures_may2026.csv
 
 # Score a single record
-python deal_intelligence.py --single "3927 Cypress Hill Dr" --arv 185000 --repairs 25000
+python deal_intelligence.py --address "123 Example St, Houston TX 77084" --assessed-value 185000
 ```
 
 ---
@@ -177,7 +195,7 @@ Assignment Fee Room = ~$10,000
 
 **Usage:**
 ```bash
-python offer_estimator.py "3927 CYPRESS HILL DR" --arv 185000 --repairs 25000
+python offer_estimator.py "123 EXAMPLE ST" --arv 185000 --repairs 25000
 ```
 
 **Required env vars:**

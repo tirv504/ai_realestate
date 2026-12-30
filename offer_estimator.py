@@ -2,11 +2,11 @@
 offer_estimator.py -- MAO calculator + AI explanation for Houston wholesaling
 
 Usage (ARV already known — fastest):
-    python offer_estimator.py "4510 KINGLET ST HOUSTON TX 77035" --arv 185000
-    python offer_estimator.py "4510 KINGLET ST HOUSTON TX 77035" --arv 185000 --repairs 25000
+    python offer_estimator.py "123 EXAMPLE ST HOUSTON TX 77035" --arv 185000
+    python offer_estimator.py "123 EXAMPLE ST HOUSTON TX 77035" --arv 185000 --repairs 25000
 
 Usage (interactive prompt for ARV):
-    python offer_estimator.py "4510 KINGLET ST HOUSTON TX 77035"
+    python offer_estimator.py "123 EXAMPLE ST HOUSTON TX 77035"
 
 Tip: Look up HCAD value at https://search.hcad.org/ and pass it with --arv.
 """

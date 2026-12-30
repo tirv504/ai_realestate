@@ -152,7 +152,7 @@ _JUNK_NAME = re.compile(
 _SUFFIXES = {"JR", "SR", "II", "III", "IV", "ESQ", "JR.", "SR."}
 
 def to_last_first(full_name: str) -> str:
-    """'PATRICIA ADELE GODWIN' → 'GODWIN PATRICIA' (RP/HCAD expect LAST FIRST)"""
+    """'JANE ANN DOE' → 'DOE JANE' (RP/HCAD expect LAST FIRST)"""
     parts = full_name.strip().split()
     while parts and parts[-1].upper().rstrip(".") in _SUFFIXES:
         parts.pop()

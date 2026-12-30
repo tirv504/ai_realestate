@@ -456,10 +456,10 @@ def test_notes_is_list():
 def test_deterministic():
     """Same input twice → identical output"""
     kwargs = dict(
-        property_address="3927 CYPRESS HILL DR HOUSTON TX 77084",
-        seller_name="JESSIE LEE",
+        property_address="123 EXAMPLE ST HOUSTON TX 77084",
+        seller_name="JANE DOE",
         sale_date="2026-06-03",
-        phone="+12137332966",
+        phone="+17135550142",
         assessed_value=142000,
         year_built=1978,
         sqft=1350,
@@ -595,7 +595,7 @@ def test_mao_formula_correct():
 
 
 def test_extract_zip():
-    assert _extract_zip("3927 CYPRESS HILL DR HOUSTON TX 77084") == "77084"
+    assert _extract_zip("123 EXAMPLE ST HOUSTON TX 77084") == "77084"
     assert _extract_zip("100 MAIN ST")                           == ""
     assert _extract_zip("")                                      == ""
     assert _extract_zip(None)                                    == ""
