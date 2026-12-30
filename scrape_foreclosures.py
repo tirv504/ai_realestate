@@ -182,7 +182,32 @@ def parse_grantor(text: str) -> str:
     return ""
 
 
+# Words just before an address that mean it belongs to someone other than the owner
+_NOT_THE_PROPERTY = re.compile(
+    r"servicer|mortgagee|lender|beneficiary|trustee|attorney|law\s+firm|c/o|return\s+to|mail(?:ing)?\b",
+    re.IGNORECASE,
+)
+_PROPERTY_LABEL = re.compile(
+    r"property\s+address|street\s+address|commonly\s+known\s+as|property\s*:|property\s+(?:is\s+)?located\s+at",
+    re.IGNORECASE,
+)
+_PROSE = re.compile(
+    r"\b(?:and|by|at|is|of|the|dated|secured|recorded|located|known|property)\b|\.\s", re.IGNORECASE)
+
+
+def _trim_to_house_number(addr: str) -> str:
+    """'2019 and secured by 123 Oak Dr, ...' -> '123 Oak Dr, ...'"""
+    for m in reversed(list(re.finditer(r"\b[1-9]\d{1,5}\s+[A-Za-z]", addr))):
+        if m.start() and _PROSE.search(addr[:m.start()]):
+            return addr[m.start():]
+    return addr
+
+
 def parse_address(text: str) -> str:
+    """
+    Return the property's address, or '' if the only addresses found look like
+    someone else's. An empty result sends the filing to the records search.
+    """
     addr_re = re.compile(
         # House number must start with a non-zero digit (avoids OCR-artifact zeros)
         r"[1-9]\d{1,5}\s+[A-Za-z][A-Za-z0-9 .,'#\-]{4,60}"
@@ -191,15 +216,27 @@ def parse_address(text: str) -> str:
         r"[,\s]+[A-Za-z ]{3,25},?\s*TX\s+\d{5}",
         re.IGNORECASE,
     )
-    candidates = [m.group(0) for m in addr_re.finditer(text)]
-    # Filter out the foreclosure sale venue address
-    candidates = [c for c in candidates if not VENUE_PATTERNS.search(c)]
-    if candidates:
-        return re.sub(r"\s+", " ", candidates[0]).strip()
+    unlabelled = []
+    for m in addr_re.finditer(text):
+        addr   = _trim_to_house_number(m.group(0))
+        before = text[max(0, m.end() - len(addr) - 120):m.end() - len(addr)]
+        # Every Harris County ZIP starts with 77
+        if VENUE_PATTERNS.search(addr) or not re.search(r"\b77\d{3}$", addr):
+            continue
+        labels = [(l.end(), True) for l in _PROPERTY_LABEL.finditer(before)]
+        labels += [(l.end(), False) for l in _NOT_THE_PROPERTY.finditer(before)]
+        # The label closest to the address is the one that describes it
+        is_property = max(labels)[1] if labels else None
+        if is_property:
+            return re.sub(r"\s+", " ", addr).strip()
+        if is_property is None:
+            unlabelled.append(addr)
+    if unlabelled:
+        return re.sub(r"\s+", " ", unlabelled[0]).strip()
 
     # Fallback: look for explicit "Property:" or address label
     m2 = re.search(
-        r"(?:Property Address|Property):?\s*\n?\s*(\d{3,6}\s+.{10,100}?(?:TX|Texas)\s+\d{5})",
+        r"(?:Property Address|Property):?\s*\n?\s*(\d{3,6}\s+.{10,100}?(?:TX|Texas)\s+77\d{3})",
         text, re.IGNORECASE | re.DOTALL,
     )
     if m2:

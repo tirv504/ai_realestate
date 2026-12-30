@@ -1,5 +1,7 @@
 # mao_tool.py (V0.4: ZERO-COST AVM with Construction Cost & Lead Score)
 
+from offer_formula import MAO_FACTOR, calculate_mao
+
 # --- 1. CONSTANTS (Your Proprietary Data/The Cost Matrix) ---
 # ADJUST THESE COSTS BASED ON YOUR SPECIFIC HOUSTON-AREA EXPERIENCE!
 COST_MATRIX = {
@@ -53,36 +55,21 @@ def calculate_lead_score(ownership_years: int) -> dict:
     return {"score": score, "flags": flags}
 
 
-# mao_tool.py (V0.5: TIERED MULTIPLIERS & SAFETY GATE)
-
-def mao_calculator(arv: float, repairs: float, wholesale_fee: float = 10000.00) -> str:
+def mao_calculator(arv: float, repairs: float) -> str:
     """
-    V0.5 UPGRADE: Implements Tiered Multipliers based on ARV 
-    and a Safety Gate to prevent low-ball 'Red Flag' offers.
+    Applies the shared offer formula, with a Safety Gate to prevent
+    low-ball 'Red Flag' offers.
     """
     try:
-        # --- 1. THE DYNAMIC MULTIPLIER (The '2023 Formula') ---
-        # We adjust the target margin based on the property value tier.
-        if arv < 120000:
-            target_margin = 0.70
-        elif arv < 200000:
-            target_margin = 0.80
-        elif arv < 275000:
-            target_margin = 0.83
-        else:
-            target_margin = 0.85 # The $300k+ Tier
+        mao = calculate_mao(arv, repairs)
 
-        # --- 2. THE CALCULATION ---
-        target_purchase_price = (arv * target_margin) - repairs
-        mao = target_purchase_price - wholesale_fee
-
-        # --- 3. THE SAFETY GATE (The 'Architect's' Guardrail) ---
+        # --- THE SAFETY GATE (The 'Architect's' Guardrail) ---
         # If the offer is under $100k, it triggers a manual review flag 
         # to ensure we don't look like a 'scam' or a 'bot' to the owner.
         if mao < 100000:
             return f"RED FLAG: Offer ${mao:,.2f} is under Safety Floor. MANUAL REVIEW REQUIRED."
 
-        return f"Maximum Allowable Offer (MAO) [{int(target_margin*100)}% Tier]: ${mao:,.2f}"
+        return f"Maximum Allowable Offer (MAO) [{MAO_FACTOR:.0%} of ARV]: ${mao:,.2f}"
 
     except Exception as e:
         return f"Error during calculation: {e}"
@@ -159,6 +146,5 @@ def qualify_lead_free(address: str):
     else:
         print("MAO calculation failed due to invalid data.")
         
-# Example Usage (This starts the program):
-target_address = "123 Main St, Houston, TX" 
-qualify_lead_free(target_address)
+if __name__ == "__main__":
+    qualify_lead_free("123 Main St, Houston, TX")

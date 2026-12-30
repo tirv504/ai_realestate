@@ -1,6 +1,8 @@
 import pandas as pd
 import os
 
+from deal_intelligence import estimate_offer
+
 # --- CONFIG ---
 INPUT_FILE = "real_acct.txt"
 OUTPUT_FILE = "skiptrace_ready.csv"
@@ -79,15 +81,18 @@ def run_hcad_strike_list():
             
             # 4. PREPARE FOR KIND SKIPTRACING (Required Headers)
             # We use Mailing Address because that's where the tax bill goes (the owner's actual location)
-            # Rename mail_addr_1 to Mailing_Address, tot_mkt_val to Offer
+            # Rename mail_addr_1 to Mailing_Address, tot_mkt_val to Market_Value
             
             # Ensure mailing columns exist (they are in USE_COLS)
             
+            numbers = filtered[["tot_mkt_val", "yr_impr", "bld_ar"]].apply(pd.to_numeric)
+            filtered["Offer"] = [estimate_offer(*row) for row in numbers.itertuples(index=False)]
+
             export_df = filtered[[
                 "First_Name", "Last_Name", "Property_Address", 
                 "mail_addr_1", "mail_city", "mail_state", "mail_zip", 
-                "tot_mkt_val"
-            ]].rename(columns={"mail_addr_1": "Mailing_Address", "tot_mkt_val": "Offer"})
+                "tot_mkt_val", "Offer"
+            ]].rename(columns={"mail_addr_1": "Mailing_Address", "tot_mkt_val": "Market_Value"})
             
             kept_frames.append(export_df)
             hits += len(filtered)

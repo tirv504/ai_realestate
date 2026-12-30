@@ -16,26 +16,23 @@ import sys
 import argparse
 import anthropic
 
-MAO_FACTOR        = 0.70
+from offer_formula import ASSIGN_FEE, MAO_FACTOR, calculate_mao
+
 DEFAULT_REPAIRS   = 20_000
-TARGET_ASSIGN_FEE = 10_000
 
 
 # -- MAO calculator ------------------------------------------------------------
 
-def calculate_mao(arv: float, repairs: float) -> dict:
-    mao        = arv * MAO_FACTOR - repairs
-    your_offer = mao - TARGET_ASSIGN_FEE
-    offer_low  = your_offer - 5_000
-    offer_high = your_offer
+def calculate_offer(arv: float, repairs: float) -> dict:
+    mao = calculate_mao(arv, repairs)
 
     return {
         "arv":         arv,
         "mao":         mao,
         "repairs":     repairs,
-        "offer_low":   max(offer_low, 0),
-        "offer_high":  max(offer_high, 0),
-        "assign_room": mao - your_offer,
+        "offer_low":   max(mao - 5_000, 0),
+        "offer_high":  max(mao, 0),
+        "assign_room": ASSIGN_FEE,
     }
 
 
@@ -53,7 +50,7 @@ def get_explanation(address: str, arv: float, calc: dict, meta: dict) -> str:
         f"HCAD Appraised Value (used as ARV): ${arv:,.0f}\n"
         f"Estimated Repairs: ${calc['repairs']:,.0f}\n"
         f"ARV x 70% = ${arv * MAO_FACTOR:,.0f}\n"
-        f"MAO (ARV x 70% - repairs): ${calc['mao']:,.0f}\n"
+        f"MAO (ARV x 70% - repairs - assignment fee): ${calc['mao']:,.0f}\n"
         f"Recommended Offer Range: ${calc['offer_low']:,.0f} - ${calc['offer_high']:,.0f}\n"
         f"Assignment Fee Room: ${calc['assign_room']:,.0f}\n"
     )
@@ -116,7 +113,7 @@ def main():
     if args.year:
         meta["year_built"] = args.year
 
-    calc = calculate_mao(arv, repairs)
+    calc = calculate_offer(arv, repairs)
 
     print(f"\n  HCAD Value    : ${arv:,.0f}")
     print(f"  Est. Repairs  : ${repairs:,.0f}")

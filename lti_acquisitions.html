@@ -360,13 +360,10 @@ function tempOf(s){
 }
 const money = n => '$'+Math.round(n).toLocaleString();
 
-/* MAO calc */
-function analyze(arv,repairs){
-  const fee=10000;
-  let mult;
-  if(arv<120000)mult=.70; else if(arv<200000)mult=.80; else if(arv<275000)mult=.83; else mult=.85;
-  const mao=arv*mult-repairs-fee;
-  return {mult,fee,mao,spread:fee,review:mao<100000};
+/* The backend calculates the offer, so every tool shares one formula (offer_formula.py) */
+function analyze(lead){
+  const {mao,factor,fee}=lead.offer;
+  return {mult:factor,fee,mao,spread:fee,review:mao<100000};
 }
 
 const STATUS_META = {
@@ -543,7 +540,7 @@ function Dashboard({leads,onOpen,onAdd}){
     const appts=leads.filter(l=>l.status==='Appointment Set').length;
     const follow=leads.filter(l=>l.status==='Follow-Up').length;
     const pipeline=leads.filter(l=>!['Not Interested'].includes(l.status))
-      .reduce((s,l)=>{const a=analyze(l.arv,l.repairs);return s+(a.mao>0?a.mao:0);},0);
+      .reduce((s,l)=>{const a=analyze(l);return s+(a.mao>0?a.mao:0);},0);
     return {total:leads.length,active,qualified,appts,follow,pipeline};
   },[leads]);
 
@@ -678,7 +675,7 @@ function AddLead({onClose,onSave}){
   const submit=(startAI)=>{
     if(!valid)return;
     onSave({
-      first:f.first,last:f.last,phone:f.phone,street:f.street,city:f.city,state:f.state,zip:f.zip||'77000',
+      first:f.first,last:f.last,phone:f.phone,street:f.street,city:f.city,state:f.state,zip:f.zip,
       ptype:f.ptype,arv:Number(f.arv)||0,repairs:Number(f.repairs)||0,asking:Number(f.asking)||0,source:f.source,notes:f.notes,
     },startAI);
   };
@@ -731,7 +728,7 @@ function AddLead({onClose,onSave}){
 function Workspace({lead,updateLead,onBack,onDelete,toast}){
   const [tab,setTab]=useState('conversation');
   const t=tempOf(lead.score);
-  const a=analyze(lead.arv,lead.repairs);
+  const a=analyze(lead);
   const rec=recAction(lead);
 
   const doAction=(key,label,newStatus,tlText)=>{
@@ -831,12 +828,12 @@ function ConvoTab({lead,updateLead,toast}){
       const result=await apiPost(`/api/leads/${lead.id}/reply`,{text:text.trim()});
       updateLead(lead.id,result.lead);
       setSuggestions(result.suggested_replies||[]);
+      setCustom('');
       toast(result.warning||'Reply processed');
     }catch(e){
       toast('Error: '+e.message);
     }finally{
       setLoading(false);
-      setCustom('');
     }
   };
 
@@ -1016,7 +1013,7 @@ function AnalysisTab({lead,a}){
         <div className="acard"><div className="l">Potential Wholesale Spread</div><div className="v" style={{color:'var(--moss)'}}>{money(a.spread)}</div></div>
       </div>
       <div className="assump">
-        <b>Assumptions & confidence.</b> Purchase multiplier applied at {Math.round(a.mult*100)}% for this ARV band. Wholesale fee fixed at {money(a.fee)}. Repair figure is the investor's estimate, not an inspection. Data confidence: <b>{lead.done?'Moderate–High':'Low'}</b> — {lead.done?'qualification complete.':'finish the conversation to firm up condition and price.'}
+        <b>Assumptions & confidence.</b> Purchase multiplier applied at {Math.round(a.mult*100)}% of ARV. Wholesale fee fixed at {money(a.fee)}. Repair figure is the investor's estimate, not an inspection. Data confidence: <b>{lead.done?'Moderate–High':'Low'}</b> — {lead.done?'qualification complete.':'finish the conversation to firm up condition and price.'}
         {lead.asking>0 && a.mao>0 && <><br/><br/><b>Seller gap:</b> asking {money(lead.asking)} vs. MAO {money(a.mao)} — {lead.asking<=a.mao?'asking is at or below your max, strong spread.':'asking is above MAO; negotiation or creative terms may be needed.'}</>}
       </div>
       <div className="disclaimer">This is an illustrative acquisition estimate generated for demonstration — not an appraisal, a guaranteed offer, or financial advice. Verify ARV, repairs, and title before making any offer.</div>

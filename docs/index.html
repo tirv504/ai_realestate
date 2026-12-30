@@ -515,7 +515,7 @@
 
             <!-- Contact -->
             <div class="form-group">
-              <label for="phone">Mobile Phone</label>
+              <label for="phone">Mobile Phone <span class="optional">(phone or email required)</span></label>
               <input type="tel" id="phone" name="phone" placeholder="(713) 555-0100" />
             </div>
             <div class="form-group">
@@ -681,6 +681,28 @@
   </footer>
 
   <script>
+    // Every request needs a way to reply, matching how the person asked to be contacted
+    function checkContactDetails() {
+      const form = document.getElementById('inquiry-form');
+      const phone = form.phone, email = form.email;
+      const method = form.contact_method.value;
+      let phoneProblem = '', emailProblem = '';
+
+      if (phone.value.trim() && phone.value.replace(/\D/g, '').length < 10) {
+        phoneProblem = 'Enter a full phone number, including the area code.';
+      } else if (!phone.value.trim()) {
+        if (form.consent_sms.checked) phoneProblem = 'Enter a mobile number to receive texts, or uncheck the text message box.';
+        else if (method === 'Call' || method === 'Text') phoneProblem = 'Enter a phone number, or choose Email as your contact method.';
+        else if (!email.value.trim() && method !== 'Email') phoneProblem = 'Enter a phone number or an email address.';
+      }
+      if (method === 'Email' && !email.value.trim()) emailProblem = 'Enter an email address, or choose another contact method.';
+
+      phone.setCustomValidity(phoneProblem);
+      email.setCustomValidity(emailProblem);
+    }
+    document.getElementById('inquiry-form').addEventListener('input', checkContactDetails);
+    document.querySelector('#inquiry-form button[type="submit"]').addEventListener('click', checkContactDetails);
+
     document.getElementById('inquiry-form').addEventListener('submit', function(e) {
       e.preventDefault();
       const form = this;
