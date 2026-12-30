@@ -1,7 +1,8 @@
 """
 deal_intelligence.py -- Rule-based lead scoring for Houston wholesale deals.
 
-No external API calls. Fully offline and deterministic.
+No external API calls. Fully offline and deterministic, apart from reading the
+local do-not-contact list (see contact_safety.py).
 
 Usage:
     # Batch mode
@@ -9,10 +10,10 @@ Usage:
 
     # Single record (prints JSON to stdout)
     python deal_intelligence.py \\
-        --address "3927 CYPRESS HILL DR HOUSTON TX 77084" \\
-        --seller "JESSIE LEE" \\
+        --address "123 EXAMPLE ST HOUSTON TX 77084" \\
+        --seller "JANE DOE" \\
         --sale-date 2026-06-03 \\
-        --phone "+12137332966" \\
+        --phone "+17135550142" \\
         --assessed-value 142000 \\
         --year-built 1978 \\
         --sqft 1350 \\
@@ -26,6 +27,8 @@ import sys
 import argparse
 from datetime import date, datetime
 from typing import Optional
+
+from contact_safety import is_do_not_contact, is_opt_out, is_wrong_number
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -51,14 +54,10 @@ _INTERESTED_PHRASES = [
 ]
 _INTERESTED_WORDS = {"yes", "yeah", "yep", "sure", "interested", "maybe", "possibly"}
 
-_HARD_STOP_PHRASES = [
-    "stop texting", "stop calling", "don't contact", "do not contact",
-    "remove me", "leave me alone",
-]
-
 _SOFT_NO_PHRASES = [
     "not interested", "no thanks", "already sold", "already handled",
     "have an agent", "already have an agent", "going through",
+    "not selling", "not for sale",
 ]
 _SOFT_NO_WORDS = {"listed"}
 
@@ -124,15 +123,16 @@ def classify_intent(reply: str) -> str:
     if not reply or not str(reply).strip():
         return "NO_REPLY"
 
-    text  = str(reply).lower().strip()
+    text  = str(reply).lower().replace("\u2019", "'").strip()
     words = set(re.findall(r"\b\w+\b", text))
 
     # Hard stops checked first — no contact again
-    if any(p in text for p in _HARD_STOP_PHRASES):
+    if is_opt_out(reply) or is_wrong_number(reply):
         return "NOT_INTERESTED_HARD"
-    # Bare "stop" alone (TCPA opt-out keyword)
-    if words == {"stop"}:
-        return "NOT_INTERESTED_HARD"
+
+    # An explicit refusal outranks "how much" in "not interested. how much do you people make"
+    if "not interested" in text or words in ({"no"}, {"nope"}):
+        return "NOT_INTERESTED_SOFT"
 
     # Interested phrases checked before word-level (phrases are more specific)
     if any(p in text for p in _INTERESTED_PHRASES):
@@ -144,6 +144,10 @@ def classify_intent(reply: str) -> str:
         return "NOT_INTERESTED_SOFT"
     if words & _SOFT_NO_WORDS:
         return "NOT_INTERESTED_SOFT"
+
+    # "not sure" would otherwise match the bare word "sure"
+    if "not sure" in text:
+        return "NEEDS_FOLLOWUP"
 
     # Interested word-level (after negation phrases are ruled out)
     if words & _INTERESTED_WORDS:
@@ -258,6 +262,8 @@ def _recommended_action(
         return "One more SMS in 3 days, then archive if no response"
 
     # dead
+    if intent == "NOT_INTERESTED_HARD":
+        return "Do not contact — seller opted out or wrong number"
     if mao is not None and mao <= 0:
         return "Archive standard; flag for subject-to research"
     return "Archive — note as no-equity for future list cleaning"
@@ -310,7 +316,7 @@ def _build_notes(
         snippet = str(seller_reply)[:120].replace('"', "'")
         notes.append(f'Seller said: "{snippet}" — classified INTERESTED')
     elif intent == "NOT_INTERESTED_HARD":
-        notes.append("Seller sent hard stop — do not contact again")
+        notes.append("Seller opted out or wrong number — do not contact again")
     elif intent == "NOT_INTERESTED_SOFT":
         notes.append("Seller declined softly — one more attempt may be appropriate")
 
@@ -352,9 +358,11 @@ def score_lead(
     sqft: Optional[int],
     seller_reply: str,
     run_date: date = None,
+    do_not_contact: bool = False,
 ) -> dict:
     """
     Score a single lead. All inputs except property_address are optional.
+    do_not_contact marks a number that opted out earlier, whatever the reply says.
     Returns a dict with all spec output fields.
     """
     _name_parts = (seller_name or "").split()
@@ -364,12 +372,13 @@ def score_lead(
 
     urgency     = urgency_score(sale_date, run_date)
     days_left   = _days_until(sale_date, run_date)
-    intent      = classify_intent(reply)
+    intent      = "NOT_INTERESTED_HARD" if do_not_contact else classify_intent(reply)
     equity_conf, mao, repair_est = estimate_equity(assessed_value, year_built, sqft)
     is_priority = _extract_zip(property_address or "") in PRIORITY_ZIPS
 
     raw_score   = _compute_lead_score(intent, equity_conf, urgency, has_phone, mao)
-    final_score = _apply_priority_boost(raw_score, is_priority)
+    # A seller who declined stays cold, even in a priority zip
+    final_score = _apply_priority_boost(raw_score, is_priority and intent != "NOT_INTERESTED_SOFT")
 
     offer_needed = final_score == "hot" and equity_conf in ("high", "medium")
 
@@ -479,6 +488,7 @@ def process_csv(
             sqft=sq,
             seller_reply=reply,
             run_date=run_date,
+            do_not_contact=bool(phone) and is_do_not_contact(phone),
         )
 
         # Preserve all original columns + append scored columns
@@ -622,6 +632,7 @@ def main():
             year_built=args.year_built,
             sqft=args.sqft,
             seller_reply=args.reply or "",
+            do_not_contact=bool(args.phone) and is_do_not_contact(args.phone),
         )
         print(json.dumps(result, indent=2, default=str))
 

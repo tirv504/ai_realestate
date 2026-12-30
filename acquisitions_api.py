@@ -18,6 +18,8 @@ Run:
   set ANTHROPIC_API_KEY=sk-ant-...
   python acquisitions_api.py
   open http://127.0.0.1:5001/
+
+There is no login, so the server only accepts connections from this computer.
 """
 
 import json
@@ -27,8 +29,9 @@ import time
 from pathlib import Path
 
 import anthropic
-from flask import Flask, g, jsonify, request, send_from_directory
-from flask_cors import CORS
+from flask import Flask, abort, g, jsonify, request, send_from_directory
+
+import contact_safety
 
 # ---------------------------------------------------------------------------
 # Config
@@ -40,7 +43,14 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 MODEL             = "claude-sonnet-4-6"
 
 app = Flask(__name__)
-CORS(app)
+
+
+@app.before_request
+def reject_other_hosts():
+    """Stop a website from reaching this API by pointing its own domain at 127.0.0.1."""
+    if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
+        abort(403)
+
 
 # ---------------------------------------------------------------------------
 # Database
@@ -263,13 +273,8 @@ def call_claude_extract(seller_reply: str, context: dict) -> dict:
         }
         print(f"[EXTRACT] field_updates={result['field_updates']} score_updates={result['score_updates']} next_field={result['next_field']}")
         return result
-    except (json.JSONDecodeError, KeyError, TypeError):
-        print(f"[WARN] Claude extract returned non-JSON: {raw!r}")
-        return {
-            "field_updates": {}, "score_updates": {},
-            "not_interested": False, "next_field": "callback",
-            "suggested_replies": [],
-        }
+    except (json.JSONDecodeError, AttributeError, KeyError, TypeError) as e:
+        raise ValueError(f"unusable answer from Claude: {raw!r}") from e
 
 
 def call_claude_question(context: dict, field: str) -> str:
@@ -336,6 +341,11 @@ def create_lead():
     convo    = []
     timeline = [{"t": "Lead added", "d": f"Entered manually — {data.get('source', 'Direct')}", "at": ts, "clay": False}]
     status   = "New"
+
+    if start_ai and contact_safety.is_do_not_contact(data.get("phone")):
+        start_ai = False
+        status   = "Not Interested"
+        timeline.append({"t": "On do-not-contact list", "d": "No AI message was created", "at": ts, "clay": False})
 
     if start_ai:
         stub = {
@@ -476,12 +486,34 @@ def process_reply(lead_id):
         "qual": qual, "convo": convo,
     }
 
+    def _save_without_answer(status: str, done: bool, warning: str):
+        db.execute(
+            "UPDATE leads SET convo=?,timeline=?,last_contact=?,status=?,done=? WHERE id=?",
+            (json.dumps(convo), json.dumps(timeline), ts, status, int(done), lead_id),
+        )
+        db.commit()
+        saved = row_to_dict(db.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone())
+        return jsonify({"lead": saved, "suggested_replies": [], "warning": warning})
+
+    # --- Opted out: never answer, and drop anything still waiting to be sent ---
+    opted_out = contact_safety.is_opt_out(seller_text) or contact_safety.is_wrong_number(seller_text)
+    if opted_out or contact_safety.is_do_not_contact(lead.get("phone")):
+        if opted_out:
+            contact_safety.add_do_not_contact(lead.get("phone"), f"replied: {seller_text}")
+        db.execute(
+            "UPDATE message_queue SET status='cancelled'"
+            " WHERE lead_id=? AND direction='outbound' AND status='pending'",
+            (lead_id,),
+        )
+        timeline.append({"t": "Do not contact", "d": "No reply was created", "at": ts, "clay": False})
+        return _save_without_answer("Not Interested", True, "Do not contact this seller. No reply was created.")
+
     try:
         extraction = call_claude_extract(seller_text, ctx)
     except Exception as e:
         print(f"[ERR] Claude extract: {e}")
-        extraction = {"field_updates": {}, "score_updates": {}, "not_interested": False,
-                      "next_field": "callback", "suggested_replies": []}
+        timeline.append({"t": "Reply needs your review", "d": "The AI could not read it, so no answer was created", "at": ts, "clay": False})
+        return _save_without_answer(lead["status"], False, "The AI could not read this reply. It was saved, but no answer was created.")
 
     suggested_replies = extraction.get("suggested_replies", [])
     qual.update(extraction.get("field_updates", {}))
@@ -573,7 +605,12 @@ def list_queue():
             "SELECT * FROM message_queue WHERE status=? ORDER BY created_at DESC LIMIT 100",
             (status,),
         ).fetchall()
-    return jsonify([dict(r) for r in rows])
+    # The number may have opted out through responder.py since this text was queued
+    return jsonify([
+        dict(r) for r in rows
+        if not (r["status"] == "pending" and r["direction"] == "outbound"
+                and contact_safety.is_do_not_contact(r["phone"]))
+    ])
 
 
 @app.route("/api/queue/<int:msg_id>", methods=["PATCH"])
@@ -596,4 +633,4 @@ if __name__ == "__main__":
     print(f"[INFO] Database: {DB_PATH}")
     print(f"[INFO] Claude model: {MODEL}")
     print(f"[INFO] UI → http://127.0.0.1:5001/")
-    app.run(host="0.0.0.0", port=5001, debug=True, use_reloader=False)
+    app.run(host="127.0.0.1", port=5001)

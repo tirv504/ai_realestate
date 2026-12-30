@@ -292,7 +292,7 @@
 const {useState,useEffect,useRef,useMemo} = React;
 
 /* ---------- API ---------- */
-const API_BASE = 'http://127.0.0.1:5001';
+const API_BASE = '';
 async function apiGet(path){
   const r=await fetch(API_BASE+path);
   if(!r.ok)throw new Error(`GET ${path} → ${r.status}`);
@@ -509,7 +509,7 @@ function App(){
         <div className="content">
           {apiReady===false&&(
             <div style={{background:'#fdf3e8',border:'1px solid #f0d8b0',borderRadius:11,padding:'12px 16px',marginBottom:16,fontSize:13,color:'#a05a1a',display:'flex',gap:10,alignItems:'center'}}>
-              {I.bolt}<b>Backend not running.</b>&nbsp;Start the server:&nbsp;<code style={{background:'#fff',padding:'2px 6px',borderRadius:5,border:'1px solid #e8d8b8'}}>python acquisitions_api.py</code>
+              {I.bolt}<b>Backend not running.</b>&nbsp;Start the server:&nbsp;<code style={{background:'#fff',padding:'2px 6px',borderRadius:5,border:'1px solid #e8d8b8'}}>python acquisitions_api.py</code>&nbsp;then open http://127.0.0.1:5001/
             </div>
           )}
           {apiReady===null&&(
@@ -678,7 +678,7 @@ function AddLead({onClose,onSave}){
   const submit=(startAI)=>{
     if(!valid)return;
     onSave({
-      first:f.first,last:f.last,phone:f.phone||'(713) 555-0100',street:f.street,city:f.city,state:f.state,zip:f.zip||'77000',
+      first:f.first,last:f.last,phone:f.phone,street:f.street,city:f.city,state:f.state,zip:f.zip||'77000',
       ptype:f.ptype,arv:Number(f.arv)||0,repairs:Number(f.repairs)||0,asking:Number(f.asking)||0,source:f.source,notes:f.notes,
     },startAI);
   };
@@ -831,7 +831,7 @@ function ConvoTab({lead,updateLead,toast}){
       const result=await apiPost(`/api/leads/${lead.id}/reply`,{text:text.trim()});
       updateLead(lead.id,result.lead);
       setSuggestions(result.suggested_replies||[]);
-      toast('Reply processed');
+      toast(result.warning||'Reply processed');
     }catch(e){
       toast('Error: '+e.message);
     }finally{

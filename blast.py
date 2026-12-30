@@ -6,12 +6,18 @@ Credentials via environment variables (never hardcode):
     set TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
     set TWILIO_AUTH_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
     set TWILIO_MESSAGING_SID=MGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+Live sends skip anyone on the do-not-contact list and anyone who already got the
+same message, so an interrupted run is safe to repeat. See contact_safety.py.
 """
 
 import os
 import csv
 import time
 import requests
+
+import contact_safety
+from contact_safety import normalize_phone
 
 ACCOUNT_SID           = os.getenv("TWILIO_ACCOUNT_SID",    "FILL_IN_YOUR_ACCOUNT_SID")
 AUTH_TOKEN            = os.getenv("TWILIO_AUTH_TOKEN",      "FILL_IN_YOUR_AUTH_TOKEN")
@@ -24,14 +30,8 @@ TEST_MODE        = True                  # ← flip to False for the real blast
 TEST_PHONE       = "+15044391997"
 
 
-def normalize_phone(raw: str) -> str:
-    digits = "".join(c for c in raw if c.isdigit())
-    if len(digits) == 10:
-        return f"+1{digits}"
-    if len(digits) == 11 and digits.startswith("1"):
-        return f"+{digits}"
-    return ""
-
+# Twilio's code for a recipient who has replied STOP to this sender
+TWILIO_UNSUBSCRIBED = 21610
 
 TWILIO_URL = f"https://api.twilio.com/2010-04-01/Accounts/{ACCOUNT_SID}/Messages.json"
 
@@ -41,9 +41,38 @@ def send_sms(to: str, body: str) -> str:
         TWILIO_URL,
         auth=(ACCOUNT_SID, AUTH_TOKEN),
         data={"MessagingServiceSid": MESSAGING_SERVICE_SID, "To": to, "Body": body},
+        timeout=30,
     )
     resp.raise_for_status()
     return resp.json()["sid"]
+
+
+def send_live(phone: str, body: str) -> tuple[str, str]:
+    """Send one real text. Returns (outcome, detail); outcome is sent, skipped or error."""
+    if contact_safety.is_do_not_contact(phone):
+        return "skipped", "on the do-not-contact list"
+    if not contact_safety.claim_send(phone, body):
+        return "skipped", "already sent this message"
+
+    try:
+        return "sent", f"SID={send_sms(phone, body)}"
+    except requests.HTTPError as e:
+        if e.response.status_code < 500:
+            contact_safety.release_send(phone, body)
+            if _twilio_error_code(e.response) == TWILIO_UNSUBSCRIBED:
+                contact_safety.add_do_not_contact(phone, "Twilio reports this number opted out")
+                return "skipped", "opted out with Twilio, added to the do-not-contact list"
+            return "error", str(e)
+        return "error", f"{e} (may have been sent, so it won't be retried)"
+    except Exception as e:
+        return "error", f"{e} (may have been sent, so it won't be retried)"
+
+
+def _twilio_error_code(resp):
+    try:
+        return resp.json().get("code")
+    except ValueError:
+        return None
 
 
 def main():
@@ -74,12 +103,23 @@ def main():
             skipped += 1
             continue
 
-        try:
-            sid = send_sms(TEST_PHONE if TEST_MODE else phone, body)
-            print(f"  [{i}/{len(rows)}] SENT  {phone}  SID={sid}  ({name})")
+        if TEST_MODE:
+            try:
+                outcome, detail = "sent", f"SID={send_sms(TEST_PHONE, body)}"
+            except Exception as e:
+                outcome, detail = "error", str(e)
+        else:
+            outcome, detail = send_live(phone, body)
+
+        if outcome == "skipped":
+            print(f"  [{i}/{len(rows)}] SKIP  — {detail}  {phone}  ({name})")
+            skipped += 1
+            continue
+        if outcome == "sent":
+            print(f"  [{i}/{len(rows)}] SENT  {phone}  {detail}  ({name})")
             sent += 1
-        except Exception as e:
-            print(f"  [{i}/{len(rows)}] ERROR {phone}  ({name}): {e}")
+        else:
+            print(f"  [{i}/{len(rows)}] ERROR {phone}  ({name}): {detail}")
             errors += 1
 
         time.sleep(DELAY_SECS)

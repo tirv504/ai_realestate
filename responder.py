@@ -8,14 +8,20 @@ Labels:
   DO_NOT_CONTACT  -- hostile / explicit opt-out; alert only, no reply
   WRONG_NUMBER    -- not the intended recipient; brief apology reply
 
+DO_NOT_CONTACT and WRONG_NUMBER senders go on the shared do-not-contact list
+(contact_safety.py). Clear opt-outs are caught before Claude is called. If
+Claude can't classify a reply, nothing is sent and you get an alert instead.
+
 Setup:
   1. Set environment variables:
        ANTHROPIC_API_KEY   -- your Anthropic key
+       TWILIO_AUTH_TOKEN   -- used to check that requests really come from Twilio
        TELEGRAM_TOKEN      -- bot token from @BotFather
        TELEGRAM_CHAT_ID    -- your chat ID (see getUpdates)
   2. Run:  python responder.py
   3. Expose: ngrok http 5000
   4. Twilio -> your number -> Messaging -> Webhook: https://<ngrok>/sms
+     If valid texts are rejected with 403, set TWILIO_WEBHOOK_URL to that exact URL.
 """
 
 import json
@@ -25,12 +31,18 @@ import threading
 import requests
 from flask import Flask, request
 import anthropic
+from twilio.request_validator import RequestValidator
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+import contact_safety
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
+TWILIO_WEBHOOK_URL = os.getenv("TWILIO_WEBHOOK_URL", "")
 TELEGRAM_TOKEN    = os.getenv("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID  = os.getenv("TELEGRAM_CHAT_ID", "")
 
@@ -38,9 +50,11 @@ CSV_FILE = r"c:\ai_real_estate_tools\outreach_ready_june2026.csv"
 
 VALID_LABELS    = {"INTERESTED", "MAYBE", "NOT_INTERESTED", "DO_NOT_CONTACT", "WRONG_NUMBER"}
 SEND_REPLY_FOR  = {"INTERESTED", "MAYBE", "NOT_INTERESTED", "WRONG_NUMBER"}
-ALERT_FOR       = {"INTERESTED", "DO_NOT_CONTACT"}
+STOP_CONTACT_FOR = {"DO_NOT_CONTACT", "WRONG_NUMBER"}
 
 app = Flask(__name__)
+# Twilio signs the public https URL, but ngrok forwards to us over http
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1)
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +121,27 @@ Reply tone guidelines:
   WRONG_NUMBER    -- short apology, confirm they won't hear from us again"""
 
 
+def _parse_classification(raw: str) -> dict:
+    """Parse Claude's JSON answer. Raises ValueError if it can't be used."""
+    # Claude sometimes wraps the JSON in a ```json fence or adds a sentence around it
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end < start:
+        raise ValueError(f"no JSON in Claude's answer: {raw!r}")
+    data  = json.loads(raw[start:end + 1])
+    label = str(data.get("label", "")).upper()
+    if label not in VALID_LABELS:
+        raise ValueError(f"unknown label in Claude's answer: {raw!r}")
+    try:
+        confidence = max(0.0, min(1.0, float(data.get("confidence", 0.5))))
+    except (TypeError, ValueError):
+        confidence = 0.5
+    return {
+        "label":           label,
+        "confidence":      confidence,
+        "suggested_reply": str(data.get("suggested_reply") or "").strip(),
+    }
+
+
 def _call_claude(seller_message: str) -> dict:
     """Returns dict with keys: label, confidence, suggested_reply."""
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
@@ -116,27 +151,7 @@ def _call_claude(seller_message: str) -> dict:
         system    =SYSTEM_PROMPT,
         messages  =[{"role": "user", "content": seller_message}],
     )
-    raw = resp.content[0].text.strip()
-
-    try:
-        data = json.loads(raw)
-        label      = str(data.get("label", "")).upper()
-        confidence = float(data.get("confidence", 0.5))
-        reply      = str(data.get("suggested_reply", "")).strip()
-
-        if label not in VALID_LABELS:
-            label = "MAYBE"
-        confidence = max(0.0, min(1.0, confidence))
-
-        return {"label": label, "confidence": confidence, "suggested_reply": reply}
-
-    except (json.JSONDecodeError, KeyError, TypeError):
-        print(f"[WARN] Claude returned non-JSON: {raw!r}")
-        return {
-            "label":          "MAYBE",
-            "confidence":     0.5,
-            "suggested_reply": "Hey, thanks for getting back to me — did you want to chat about the property?",
-        }
+    return _parse_classification(resp.content[0].text)
 
 
 # ---------------------------------------------------------------------------
@@ -148,11 +163,11 @@ def _send_telegram(text: str) -> None:
         print(f"[TELEGRAM NOT CONFIGURED]\n{text}")
         return
     url  = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    resp = requests.post(url, data={
-        "chat_id":    TELEGRAM_CHAT_ID,
-        "text":       text,
-        "parse_mode": "Markdown",
-    }, timeout=10)
+    data = {"chat_id": TELEGRAM_CHAT_ID, "text": text}
+    resp = requests.post(url, data={**data, "parse_mode": "Markdown"}, timeout=10)
+    if resp.status_code == 400:
+        # A stray * or _ in the seller's text makes Telegram reject the Markdown
+        resp = requests.post(url, data=data, timeout=10)
     if not resp.ok:
         print(f"[TELEGRAM ERR] {resp.status_code} {resp.text}")
 
@@ -190,41 +205,91 @@ def _build_dnc_alert(sender: str, message: str) -> str:
         "",
         f'*Said:* "{message[:200]}"',
         "",
-        "Add this number to your opt-out list and do not text again.",
+        "Added to the do-not-contact list. If this is a mistake, run:",
+        f'`python contact_safety.py remove "{sender}"`',
     ])
 
 
-def _alert_background(label: str, sender: str, message: str, confidence: float) -> None:
-    try:
-        if label == "INTERESTED":
-            _send_telegram(_build_interested_alert(sender, message, confidence))
-        elif label == "DO_NOT_CONTACT":
-            _send_telegram(_build_dnc_alert(sender, message))
-        print(f"[TELEGRAM] Alert sent ({label}) for {sender}")
-    except Exception as e:
-        print(f"[ERR] Telegram notification failed: {e}")
+def _build_review_alert(sender: str, message: str, reason: str) -> str:
+    lead   = LEADS.get(sender, {})
+    name   = lead.get("first_name") or "Unknown"
+    street = lead.get("street")    or "Unknown address"
+    return "\n".join([
+        "*REPLY NEEDS YOUR REVIEW — nothing was sent back*",
+        "",
+        f"*Name:*     {name}",
+        f"*Phone:*    {sender}",
+        f"*Property:* {street}",
+        f"*Why:*      {reason}",
+        "",
+        f'*Said:* "{message[:200]}"',
+    ])
+
+
+def _alert(text: str) -> None:
+    """Send a Telegram alert without holding up the reply to Twilio."""
+    def run():
+        try:
+            _send_telegram(text)
+        except Exception as e:
+            print(f"[ERR] Telegram notification failed: {e}")
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
 # Flask webhook
 # ---------------------------------------------------------------------------
 
+def _is_from_twilio() -> bool:
+    if not TWILIO_AUTH_TOKEN:
+        print("[ERR] TWILIO_AUTH_TOKEN is not set, so requests can't be verified")
+        return False
+    return RequestValidator(TWILIO_AUTH_TOKEN).validate(
+        TWILIO_WEBHOOK_URL or request.url,
+        request.form,
+        request.headers.get("X-Twilio-Signature", ""),
+    )
+
+
+def _twiml(reply: str = ""):
+    safe = reply.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = f"<Message>{safe}</Message>" if safe else ""
+    return (
+        f"<?xml version='1.0' encoding='UTF-8'?><Response>{body}</Response>",
+        200,
+        {"Content-Type": "text/xml"},
+    )
+
+
 @app.route("/sms", methods=["POST"])
 def sms_reply():
+    if not _is_from_twilio():
+        print("[WARN] Rejected a request to /sms that Twilio didn't sign")
+        return "Forbidden", 403
+
     sender = request.form.get("From", "unknown")
     body   = request.form.get("Body", "").strip()
 
     print(f"\n[IN]  {sender}: {body!r}")
 
+    if contact_safety.is_opt_out(body):
+        contact_safety.add_do_not_contact(sender, f"replied: {body}")
+        print(f"[OUT] {sender}: <no reply sent — opted out>")
+        _alert(_build_dnc_alert(sender, body))
+        return _twiml()
+
+    if contact_safety.is_do_not_contact(sender):
+        print(f"[OUT] {sender}: <no reply sent — on the do-not-contact list>")
+        _alert(_build_review_alert(sender, body, "On your do-not-contact list, but texted again"))
+        return _twiml()
+
     try:
         result = _call_claude(body)
     except Exception as e:
-        print(f"[ERR] Claude API error: {e}")
-        result = {
-            "label":          "MAYBE",
-            "confidence":     0.5,
-            "suggested_reply": "Hey, thanks for getting back to me — did you want to chat about the property?",
-        }
+        print(f"[ERR] Could not classify reply: {e}")
+        _alert(_build_review_alert(sender, body, "Claude could not classify this reply"))
+        return _twiml()
 
     label      = result["label"]
     confidence = result["confidence"]
@@ -232,29 +297,24 @@ def sms_reply():
 
     print(f"[CLS] {label} ({confidence:.0%})")
 
-    # Telegram alert for INTERESTED and DO_NOT_CONTACT
-    if label in ALERT_FOR:
-        t = threading.Thread(
-            target=_alert_background,
-            args=(label, sender, body, confidence),
-            daemon=True,
-        )
-        t.start()
+    if label in STOP_CONTACT_FOR:
+        contact_safety.add_do_not_contact(sender, f"{label}: {body}")
+
+    if label == "INTERESTED":
+        _alert(_build_interested_alert(sender, body, confidence))
+    elif label == "DO_NOT_CONTACT":
+        _alert(_build_dnc_alert(sender, body))
 
     # Only send SMS reply for certain labels, and only if reply isn't "NONE"
     if label in SEND_REPLY_FOR and reply.upper() != "NONE" and reply:
         print(f"[OUT] {sender}: {reply!r}")
-        safe  = reply.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        twiml = (
-            "<?xml version='1.0' encoding='UTF-8'?>"
-            f"<Response><Message>{safe}</Message></Response>"
-        )
-    else:
-        print(f"[OUT] {sender}: <no reply sent — label={label}>")
-        twiml = "<?xml version='1.0' encoding='UTF-8'?><Response></Response>"
+        return _twiml(reply)
 
-    return twiml, 200, {"Content-Type": "text/xml"}
+    print(f"[OUT] {sender}: <no reply sent — label={label}>")
+    return _twiml()
 
 
 if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+    if not TWILIO_AUTH_TOKEN:
+        raise SystemExit("Set TWILIO_AUTH_TOKEN first. Without it every incoming text is rejected.")
+    app.run(port=5000)
