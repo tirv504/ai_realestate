@@ -32,6 +32,7 @@ import anthropic
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 
 import contact_safety
+from offer_formula import ASSIGN_FEE, MAO_FACTOR, calculate_mao
 
 # ---------------------------------------------------------------------------
 # Config
@@ -160,6 +161,11 @@ def row_to_dict(row) -> dict:
                 v = {} if key in ("scoreParts", "qual") else []
         d[key] = v
     d["done"] = bool(d.get("done", 0))
+    d["offer"] = {
+        "mao":    calculate_mao(d.get("arv") or 0, d.get("repairs") or 0),
+        "factor": MAO_FACTOR,
+        "fee":    ASSIGN_FEE,
+    }
     return d
 
 
@@ -183,6 +189,9 @@ def queue_msg(db, lead_id: str, phone: str, body: str, direction: str = "outboun
 # ---------------------------------------------------------------------------
 
 QUAL_FIELD_ORDER = ["interest", "motivation", "timeline", "occupancy", "condition", "debt", "price", "callback"]
+
+# Highest score each part can add, matching the scoring table in EXTRACT_SYSTEM
+SCORE_MAX = {"interest": 20, "motivation": 20, "timeline": 20, "distress": 15, "price": 15, "appt": 10}
 
 EXTRACT_SYSTEM = """\
 You qualify real estate seller leads via SMS for LTI Property Advisors in Houston.
@@ -241,6 +250,20 @@ _QUESTION_FALLBACKS = {
 }
 
 
+def _clean_fields(raw) -> dict:
+    """Keep only known fields that have an actual answer."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: str(raw[k]).strip() for k in QUAL_FIELD_ORDER
+            if isinstance(raw.get(k), (str, int, float)) and str(raw[k]).strip()}
+
+
+def _clean_scores(raw) -> dict:
+    """Keep only known, numeric scores, capped at each part's maximum."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: int(max(0, min(top, raw[k]))) for k, top in SCORE_MAX.items()
+            if isinstance(raw.get(k), (int, float))}
+
+
 def call_claude_extract(seller_reply: str, context: dict) -> dict:
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
     payload = json.dumps({
@@ -265,11 +288,11 @@ def call_claude_extract(seller_reply: str, context: dict) -> dict:
     try:
         data = json.loads(raw)
         result = {
-            "field_updates":     data.get("field_updates", {}),
-            "score_updates":     data.get("score_updates", {}),
+            "field_updates":     _clean_fields(data.get("field_updates")),
+            "score_updates":     _clean_scores(data.get("score_updates")),
             "not_interested":    bool(data.get("not_interested", False)),
             "next_field":        str(data.get("next_field", "done")),
-            "suggested_replies": list(data.get("suggested_replies", []))[:3],
+            "suggested_replies": [str(s) for s in data.get("suggested_replies") or []][:3],
         }
         print(f"[EXTRACT] field_updates={result['field_updates']} score_updates={result['score_updates']} next_field={result['next_field']}")
         return result
@@ -524,7 +547,11 @@ def process_reply(lead_id):
             score_parts[k] = v
 
     score          = min(100, sum(score_parts.values()))
+    # Claude sometimes says "done" early or asks again for something already answered
+    missing        = [f for f in QUAL_FIELD_ORDER if not qual.get(f)]
     next_field     = extraction.get("next_field", "done")
+    if next_field not in missing:
+        next_field = missing[0] if missing else "done"
     not_interested = extraction.get("not_interested", False)
 
     def _save_and_return(extra_sets: dict):

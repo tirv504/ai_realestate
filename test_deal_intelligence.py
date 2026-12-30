@@ -142,30 +142,30 @@ def test_intent_needs_followup_question():
 
 def test_equity_high():
     """assessed=200k, sqft=1200, post-1980 → high"""
-    # mao = 200000*1.10*0.70 - 18000 = 136000 > 200000*0.50 = 100000
+    # equity = 200000*1.10*0.70 - 18000 = 136000 > 200000*0.50 = 100000; mao is 10000 less
     conf, mao, repairs = estimate_equity(200000, 1990, 1200)
     assert conf == "high"
-    assert mao == pytest.approx(136000)
+    assert mao == pytest.approx(126000)
     assert repairs == 1200 * REPAIR_RATE_NEW
 
 def test_equity_medium():
     """assessed=50k, sqft=1200, post-1980 → medium"""
-    # mao = 50000*1.10*0.70 - 18000 = 20500
+    # equity = 50000*1.10*0.70 - 18000 = 20500
     # 20500 > 50000*0.25=12500 but not > 50000*0.50=25000 → medium
     conf, mao, _ = estimate_equity(50000, 1990, 1200)
     assert conf == "medium"
     assert mao > 0
 
 def test_equity_low():
-    """assessed=50k, sqft=2000, post-1980 → low"""
-    # mao = 38500 - 30000 = 8500 → > 0 but ≤ 12500 → low
-    conf, mao, _ = estimate_equity(50000, 1990, 2000)
+    """assessed=50k, sqft=1800, post-1980 → low"""
+    # equity = 38500 - 27000 = 11500 ≤ 12500 → low; mao = 11500 - 10000 fee = 1500
+    conf, mao, _ = estimate_equity(50000, 1990, 1800)
     assert conf == "low"
     assert mao > 0
 
 def test_equity_dead():
     """assessed=50k, sqft=3000, post-1980 → mao negative → dead"""
-    # mao = 38500 - 45000 = -6500
+    # mao = 38500 - 45000 - 10000 = -16500
     conf, mao, _ = estimate_equity(50000, 1990, 3000)
     assert conf == "dead"
     assert mao is not None and mao <= 0
@@ -208,7 +208,7 @@ def test_warm_low_equity():
     """INTERESTED + low equity → warm regardless of phone/urgency"""
     r = score_lead("100 MAIN ST HOUSTON TX 77050", "JOHN DOE",
                    "2026-06-06", "+17135551234",
-                   50000, 1990, 2000,          # low equity
+                   50000, 1990, 1800,          # low equity
                    "yes I'm interested", FIXED)
     assert r["lead_score"] == "warm"
 
@@ -302,7 +302,7 @@ def test_priority_zip_warm_to_hot():
     # INTERESTED + low equity → warm, then +1 for 77011 → hot
     r = score_lead("456 OAK ST HOUSTON TX 77011", "JANE DOE",
                    "2026-06-06", "+17135551234",
-                   50000, 1990, 2000,   # low equity → warm if INTERESTED
+                   50000, 1990, 1800,   # low equity → warm if INTERESTED
                    "yes I'm interested", FIXED)
     assert r["lead_score"] == "hot"
 
@@ -386,7 +386,7 @@ def test_offer_needed_warm_false():
     """warm lead → offer_needed False"""
     r = score_lead("100 MAIN ST HOUSTON TX 77050", "JOHN DOE",
                    "2026-06-06", "+17135551234",
-                   50000, 1990, 2000,   # low equity → warm
+                   50000, 1990, 1800,   # low equity → warm
                    "yes I'm interested", FIXED)
     assert r["offer_needed"] is False
 
@@ -580,14 +580,14 @@ def test_column_aliasing(tmp_path):
 # ===========================================================================
 
 def test_mao_formula_correct():
-    """MAO = ARV * 0.70 - repairs matches formula exactly"""
+    """MAO = ARV * 0.70 - repairs - $10,000 fee matches formula exactly"""
     assessed = 142000
     sqft     = 1350
     year     = 1978  # pre-1980
 
     expected_repairs = sqft * 20               # REPAIR_RATE_OLD
     expected_arv     = assessed * ARV_UPLIFT
-    expected_mao     = expected_arv * MAO_FACTOR - expected_repairs
+    expected_mao     = expected_arv * MAO_FACTOR - expected_repairs - 10_000
 
     _, mao, repairs = estimate_equity(assessed, year, sqft)
     assert repairs == pytest.approx(expected_repairs)

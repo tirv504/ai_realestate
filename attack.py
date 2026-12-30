@@ -1,6 +1,8 @@
 import pandas as pd
 import os
 
+from deal_intelligence import estimate_offer
+
 # --- 1. CONFIGURATION (First Principles) ---
 INPUT_FILE = 'real_acct.txt'
 OUTPUT_FILE = 'outreach_ready.csv'
@@ -43,14 +45,18 @@ def run_total_automation():
     
     strike_df = df[mask].copy()
 
-    # 5. SIMPLIFY (HCAD Market Value = Offer)
-    # We delete the "Price Guessing" process and use the Public Truth anchor.
+    # 5. PRICE IT (shared offer formula, with ARV and repairs estimated from HCAD data)
     strike_df = strike_df.rename(columns={
         'site_addr_1': 'Property_Address',
-        'tot_mkt_val': 'Offer_Price',
+        'tot_mkt_val': 'Market_Value',
         'yr_impr': 'Year_Built',
         'bld_ar': 'Sq_Ft'
     })
+
+    strike_df['Offer_Price'] = [
+        estimate_offer(v, y, s)
+        for v, y, s in zip(strike_df['Market_Value'], strike_df['Year_Built'], strike_df['Sq_Ft'])
+    ]
 
     # 6. AUTOMATE OUTREACH (The Ping)
     # A low-friction message designed to elicit a response, not a rejection.
@@ -61,7 +67,7 @@ def run_total_automation():
 
     # 7. EXPORT (The Strike List)
     # We take the top 100 highest-probability residential leads.
-    final_cols = ['Property_Address', 'Offer_Price', 'Sq_Ft', 'Year_Built', 'SMS_Message']
+    final_cols = ['Property_Address', 'Market_Value', 'Offer_Price', 'Sq_Ft', 'Year_Built', 'SMS_Message']
     strike_df[final_cols].head(100).to_csv(OUTPUT_FILE, index=False)
     
     print(f"✅ SUCCESS: {len(strike_df)} Residential Leads Identified.")

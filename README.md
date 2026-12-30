@@ -50,7 +50,7 @@ The core operator tool. A local web app where you manage seller leads, run AI-dr
 - Generates the next question targeting uncaptured fields
 - Logs all outbound/inbound texts to a message queue for manual sending (Twilio integration pending)
 - Conversation, qualification fields, scores, and timeline persist in SQLite across restarts
-- Calculates MAO (`ARV × mult − repairs − fee`) and shows a property analysis tab
+- Calculates MAO (`ARV × 70% − repairs − $10,000 fee`) and shows a property analysis tab
 
 **Qualification fields tracked:** interest, motivation, timeline, occupancy, condition, debt, asking price, callback availability
 
@@ -174,11 +174,13 @@ Offline batch scoring tool. No API calls. Runs against a CSV and outputs scored 
 **Usage:**
 ```bash
 # Score a full CSV
-python deal_intelligence.py --input foreclosures_may2026.csv
+python deal_intelligence.py --input foreclosures_may2026.csv --hcad real_acct.txt
 
 # Score a single record
 python deal_intelligence.py --address "123 Example St, Houston TX 77084" --assessed-value 185000
 ```
+
+Leads without a property value rank low. Scraped CSVs don't have one, so the scorer looks it up by address in HCAD's `real_acct.txt` (in `Real_acct_owner.zip` from the [HCAD downloads page](https://hcad.org/pdata/pdata-property-downloads.html)). It uses the file automatically if it's in this folder. Addresses with a unit number, or that match more than one property, are left blank for you to look up.
 
 ---
 
@@ -188,10 +190,11 @@ CLI tool that calculates Maximum Allowable Offer and generates a plain-English d
 
 **The math:**
 ```
-MAO = ARV × 70% − Estimated Repairs
-Offer Range = MAO − $15,000  to  MAO − $10,000
-Assignment Fee Room = ~$10,000
+MAO = ARV × 70% − Estimated Repairs − $10,000 assignment fee
+Offer Range = MAO − $5,000  to  MAO
 ```
+
+Every tool uses this formula. To change it, edit `offer_formula.py`.
 
 **Usage:**
 ```bash

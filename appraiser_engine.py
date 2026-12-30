@@ -1,28 +1,11 @@
 import os
 from openai import OpenAI
 
+from offer_formula import calculate_mao
+
 # 1. Initialize the Client
 # Ensure your OPENAI_API_KEY is set in your environment variables
 client = OpenAI(api_key="sk-PROPER-KEY-FROM-OPENAI-GOES-HERE")
-
-def calculate_expert_mao(arv, repairs, risk_tier):
-    """
-    The 'Architect' Logic:
-    Tier 1: Hot Market (80% Rule)
-    Tier 2: Stable Market (70% Rule)
-    Tier 3: Risky/Warzone (60% Rule)
-    """
-    multipliers = {1: 0.80, 2: 0.70, 3: 0.60}
-    target_margin = multipliers.get(risk_tier, 0.70)
-    
-    # The 'Appraiser's Buffer': 15% contingency for hidden repair costs
-    adjusted_repairs = repairs * 1.15
-    
-    # We set a standard wholesale fee of $10,000 for the prototype
-    wholesale_fee = 10000
-    
-    mao = (arv * target_margin) - adjusted_repairs - wholesale_fee
-    return mao
 
 def ai_offer_analyst(arv, repairs, year_built, sqft, ownership_years, mao):
     prompt = f"""
@@ -34,14 +17,14 @@ This is a FIRST-PASS offer justification.
 Inputs:
 - After Repair Value (ARV): ${arv:,.0f}
 - Calculated Max Offer: ${mao:,.2f}
-- Estimated Repairs: ${repairs:,.0f} (plus 15% contingency)
+- Estimated Repairs: ${repairs:,.0f}
 - Year Built: {year_built}
 - Square Footage: {sqft}
 - Ownership Years: {ownership_years}
 
 Instructions:
 1. Explain why this offer is conservative based on the age of the property ({year_built}) and current market risk.
-2. Highlight how the "15% Expert Contingency" on repairs protects the deal.
+2. Explain how the 70% of ARV limit protects the deal if repairs run over.
 3. Identify 1 specific risk common to houses from {year_built} (e.g., cast iron pipes, electrical, foundation) that justifies this price point.
 4. End with: "This analysis is generated via The Royce Protocol. Professional inspection required."
 """
@@ -65,12 +48,8 @@ def main():
     sqft = int(input("Enter Square Footage: "))
     ownership_years = int(input("Years of Ownership: "))
     
-    print("\nSelect Risk Tier:")
-    print("1: Hot/Premium | 2: Standard | 3: High Risk")
-    risk_tier = int(input("Tier: "))
-
     # Calculation
-    mao = calculate_expert_mao(arv, repairs, risk_tier)
+    mao = calculate_mao(arv, repairs)
 
     # AI Reasoning
     print("\nGenerating Expert Justification...\n")

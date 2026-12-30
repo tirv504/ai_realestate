@@ -20,6 +20,7 @@ Usage:
         --reply "how much are you offering"
 """
 
+import os
 import re
 import csv
 import json
@@ -29,6 +30,8 @@ from datetime import date, datetime
 from typing import Optional
 
 from contact_safety import is_do_not_contact, is_opt_out, is_wrong_number
+from hcad_lookup import lookup_values
+from offer_formula import MAO_FACTOR, calculate_mao
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -39,9 +42,7 @@ PRIORITY_ZIPS = {"77003", "77011", "77023"}
 DEFAULT_SQFT    = 1_200
 REPAIR_RATE_NEW = 15        # $/sqft post-1980
 REPAIR_RATE_OLD = 20        # $/sqft pre-1980
-MAO_FACTOR      = 0.70
 ARV_UPLIFT      = 1.10      # conservative: assessed * 1.10 = estimated ARV
-ASSIGN_FEE      = 10_000
 
 # Ranking for priority zip boost (never shown externally)
 _SCORE_RANK = {"dead": 0, "cold": 1, "warm": 2, "hot": 3}
@@ -177,15 +178,21 @@ def estimate_equity(
     repair_est  = sqft_eff * repair_rate
 
     estimated_arv = assessed_value * ARV_UPLIFT
-    mao           = estimated_arv * MAO_FACTOR - repair_est
+    mao           = calculate_mao(estimated_arv, repair_est)
+    equity        = estimated_arv * MAO_FACTOR - repair_est
 
     if mao <= 0:
         return "dead", mao, repair_est
-    if mao > assessed_value * 0.50:
+    if equity > assessed_value * 0.50:
         return "high", mao, repair_est
-    if mao > assessed_value * 0.25:
+    if equity > assessed_value * 0.25:
         return "medium", mao, repair_est
     return "low", mao, repair_est
+
+
+def estimate_offer(market_value: float, year_built: float, sqft: float) -> float:
+    """Offer for a property we only have county data for. 0 means no workable offer."""
+    return max(estimate_equity(market_value, year_built, sqft)[1] or 0, 0)
 
 
 def _compute_lead_score(
@@ -423,7 +430,7 @@ def _resolve_field(row: dict, field: str, known_headers: set) -> str:
     """Return first non-empty value from the alias list for this field."""
     for alias in _COLUMN_ALIASES[field]:
         if alias in known_headers:
-            val = str(row.get(alias, "")).strip()
+            val = str(row.get(alias) or "").strip()
             if val:
                 return val
     return ""
@@ -453,17 +460,27 @@ def process_csv(
     output_json:    str = None,
     skip_trace_csv: str = "skip_trace_queue.csv",
     run_date:       date = None,
+    hcad_path:      str = None,
 ) -> list:
     """
     Process a CSV of leads and return list of scored dicts.
     Writes output_csv, output_json, and skip_trace_csv as side effects.
+    hcad_path is HCAD's real_acct.txt, used for leads that have no property value.
     """
     with open(input_path, newline="", encoding="utf-8-sig") as f:
         reader   = csv.DictReader(f)
-        raw_rows = list(reader)
-        original_fieldnames = list(reader.fieldnames or [])
+        raw_rows = [{k.strip(): v for k, v in row.items() if k is not None} for row in reader]
+        original_fieldnames = [h.strip() for h in reader.fieldnames or []]
 
-    known_headers = {h.strip() for h in original_fieldnames}
+    known_headers = set(original_fieldnames)
+    already_scored = "lead_score" in known_headers
+    hcad_values = {}
+    if hcad_path:
+        hcad_values = lookup_values(
+            [_resolve_field(row, "property_address", known_headers) for row in raw_rows
+             if not _to_float(_resolve_field(row, "assessed_value", known_headers))],
+            hcad_path,
+        )
     scored_results = []
     output_rows    = []
     skip_trace_rows = []
@@ -477,6 +494,11 @@ def process_csv(
         ybuilt = _to_int(_resolve_field(row,   "year_built",     known_headers))
         sq     = _to_int(_resolve_field(row,   "sqft",           known_headers))
         reply  = _resolve_field(row, "seller_reply",     known_headers)
+        hcad   = None if aval else hcad_values.get(addr)
+        if hcad:
+            aval   = hcad["assessed_value"]
+            ybuilt = ybuilt or hcad["year_built"]
+            sq     = sq or hcad["sqft"]
 
         scored = score_lead(
             property_address=addr,
@@ -491,15 +513,19 @@ def process_csv(
             do_not_contact=bool(phone) and is_do_not_contact(phone),
         )
 
+        if hcad:
+            scored["notes"].append(f"Property value from HCAD: ${aval:,.0f}")
+
         # Preserve all original columns + append scored columns
-        out_row = {k.strip(): v for k, v in row.items()}
+        out_row = dict(row)
         out_row["lead_score"]              = scored["lead_score"]
         out_row["urgency_score"]           = scored["urgency_score"]
         out_row["equity_confidence"]       = scored["equity_confidence"]
         out_row["recommended_next_action"] = scored["recommended_next_action"]
         out_row["questions_to_ask_seller"] = "|".join(scored["questions_to_ask_seller"])
         out_row["offer_needed"]            = "yes" if scored["offer_needed"] else "no"
-        out_row["notes"]                   = "|".join(scored["notes"])
+        own_notes = "" if already_scored else (row.get("notes") or "").strip()
+        out_row["notes"]                   = "|".join([own_notes] * bool(own_notes) + scored["notes"])
 
         scored_results.append(scored)
         output_rows.append(out_row)
@@ -530,7 +556,7 @@ def process_csv(
             "recommended_next_action", "questions_to_ask_seller",
             "offer_needed", "notes",
         ]
-        all_fields = original_fieldnames + scored_fields
+        all_fields = original_fieldnames + [c for c in scored_fields if c not in known_headers]
         with open(output_csv, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore")
             writer.writeheader()
@@ -586,6 +612,9 @@ def main():
     parser.add_argument("--json",        help="Output JSON file path")
     parser.add_argument("--skip-trace",  default="skip_trace_queue.csv",
                         help="Skip trace queue CSV (default: skip_trace_queue.csv)")
+    parser.add_argument("--hcad",
+                        help="HCAD real_acct.txt, to fill in missing property values "
+                             "(default: real_acct.txt if it is in this folder)")
 
     # Single record mode
     parser.add_argument("--address",        help="Property address")
@@ -601,14 +630,24 @@ def main():
 
     if args.input:
         # Batch mode
+        hcad_path = args.hcad or ("real_acct.txt" if os.path.exists("real_acct.txt") else None)
         print(f"Scoring {args.input}...")
         results = process_csv(
             input_path=args.input,
             output_csv=args.output,
             output_json=args.json,
             skip_trace_csv=args.skip_trace,
+            hcad_path=hcad_path,
         )
         _print_table(results)
+
+        no_value = sum(1 for r in results if not r["assessed_value"])
+        if no_value:
+            print(f"WARNING: {no_value} of {len(results)} leads have no property value, so they rank low.")
+            if hcad_path:
+                print("         Look those up at https://search.hcad.org/ and add an assessed_value column.")
+            else:
+                print("         Pass HCAD's data file with --hcad real_acct.txt to fill values in.")
 
         if args.output:
             print(f"CSV  -> {args.output}")

@@ -1,5 +1,7 @@
 import pandas as pd
 
+from deal_intelligence import estimate_offer
+
 def generate_hcad_offers():
     # 1. Load the verified data
     try:
@@ -8,11 +10,12 @@ def generate_hcad_offers():
         print("❌ Error: 'houston_10_drafts.csv' not found.")
         return
 
-    # 2. Step 3: Simplify (The Offer is the HCAD Value)
-    # No multipliers, no FRED API, no complex math.
-    print("Executing First Principles Strike: Offer = HCAD Market Value...")
-    
-    df['Offer_Price'] = df['HCAD_Value']
+    # 2. Price each property with the shared offer formula
+    df = df.rename(columns={'site_addr_1': 'Property_Address', 'tot_mkt_val': 'HCAD_Value'})
+    df['Offer_Price'] = [
+        estimate_offer(v, y, s)
+        for v, y, s in zip(df['HCAD_Value'], df['yr_impr'], df['bld_ar'])
+    ]
 
     # 3. Step 2: Delete everything but the strike data
     output_cols = ['Property_Address', 'HCAD_Value', 'Offer_Price']
