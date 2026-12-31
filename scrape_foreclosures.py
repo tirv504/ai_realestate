@@ -177,6 +177,8 @@ def parse_grantor(text: str) -> str:
         m = re.search(pat, text, re.IGNORECASE | re.DOTALL)
         if m:
             val = re.sub(r"\s+", " ", m.group(1)).strip().rstrip(",")
+            # The patterns ignore case, so they can start in the words before the name
+            val = re.sub(r"^.*\b(?:executed|signed|made|given|granted)\s+by\s+", "", val, flags=re.IGNORECASE)
             if 3 < len(val) < 150 and not VENUE_PATTERNS.search(val) and not _JUNK_NAME.match(val):
                 return val
     return ""

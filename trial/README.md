@@ -29,3 +29,25 @@ Fixed before the shortlist code was written:
 
 ARV is estimated as county market value x 1.10. Repairs are $20 per sqft if built before 1980,
 otherwise $15. Offer = 70% of ARV - repairs - $10,000.
+
+## Running the benchmark
+
+Install once: `pip install -r requirements.txt playwright pdfplumber pytesseract Pillow`.
+Don't open `answer_key.csv` or run `sample` first.
+
+1. `python v1_trial.py time manual a`
+2. `python v1_trial.py time shortlist b`
+3. `python v1_trial.py result`
+
+The clock covers building the shortlist, checking it and fixing it. A saving only counts if the
+final answers are right. The sets are matched but not identical, and whichever round comes second gets
+a practice advantage, so have a second person swap the sets if you can (see `python v1_trial.py -h`).
+
+## What this can't prove
+
+- **Real filings.** The notices are clean text. Real ones are scanned, so spot-check a real week by
+  hand before a wholesaler relies on it.
+- **The estimates themselves.** The check proves the rules were followed, not that county value x 1.10
+  is a good ARV or $15-20 per sqft is a good repair figure. An appraiser should judge those.
+- **Full weekly time.** Looking up fictional records in one file is faster than searching county sites,
+  and the shortlist round leaves out running the scraper. Time both on a real week.
