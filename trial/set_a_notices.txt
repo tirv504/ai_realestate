@@ -1,0 +1,38 @@
+FICTIONAL NOTICES, SET A. Every person, company and property here is made up.
+
+=== A1 | FRCL-TEST-101 | Sale date: 02/02/2027
+NOTICE OF SUBSTITUTE TRUSTEE'S SALE
+Date of Sale: February 2, 2027
+Grantor(s): JANE EXAMPLE
+Original Mortgagee: Fictional Savings Bank
+Property Address: 4102 Fictional Oak Dr, Houston, TX 77084
+The sale will be held at Bayou City Event Center, 9401 Knight Rd, Houston, TX 77045.
+
+=== A2 | FRCL-TEST-102 | Sale date: 01/05/2027
+NOTICE OF FORECLOSURE SALE
+Mortgage Servicer: Pretend Loan Servicing, 2200 Lender Tower St, Houston, TX 77002
+Deed of Trust dated June 3, 2019, executed by ROBERT SAMPLE, a single man, securing a note
+payable to Pretend Loan Servicing.
+The property is commonly known as 815 Sample Creek Lane, Houston, TX 77044.
+The sale will be held at Bayou City Event Center, 9401 Knight Rd, Houston, TX 77045.
+
+=== A3 | FRCL-TEST-103 | Sale date: 12/01/2026
+NOTICE OF SUBSTITUTE TRUSTEE'S SALE
+Date of Sale: December 1, 2026
+Grantor(s): MARIA PLACEHOLDER
+Property Address: 2203 Madeup Pine St, Houston, TX 77016
+The sale will be held at Bayou City Event Center, 9401 Knight Rd, Houston, TX 77045.
+
+=== A4 | FRCL-TEST-104 | Sale date: 02/02/2027
+NOTICE OF SUBSTITUTE TRUSTEE'S SALE
+Date of Sale: February 2, 2027
+Grantor(s): SAMUEL TESTCASE
+Property Address: 67 Pretend Rd, Houston, TX 77028
+Return to: Imaginary Law Firm, 10 Attorney Plaza Dr, Dallas, TX 75201
+
+=== A5 | FRCL-TEST-105 | Sale date: 02/02/2027
+NOTICE OF SUBSTITUTE TRUSTEE'S SALE
+Date of Sale: February 2, 2027
+Grantor(s): DANA MOCKUP
+Property Address: 1450 Invented Blvd Unit 12, Houston, TX 77057
+The sale will be held at Bayou City Event Center, 9401 Knight Rd, Houston, TX 77045.

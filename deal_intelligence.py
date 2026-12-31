@@ -85,18 +85,19 @@ def _extract_zip(address: str) -> str:
     return m.group(1) if m else ""
 
 
-def _days_until(sale_date_str: str, run_date: date = None) -> Optional[int]:
-    """Days from run_date to sale_date. Negative = past. None = unparseable."""
-    if not sale_date_str or not str(sale_date_str).strip():
-        return None
+def _parse_date(text) -> Optional[date]:
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y"):
         try:
-            sale  = datetime.strptime(str(sale_date_str).strip(), fmt).date()
-            today = run_date or date.today()
-            return (sale - today).days
+            return datetime.strptime(str(text or "").strip(), fmt).date()
         except ValueError:
             continue
     return None
+
+
+def _days_until(sale_date_str: str, run_date: date = None) -> Optional[int]:
+    """Days from run_date to sale_date. Negative = past. None = unparseable."""
+    sale = _parse_date(sale_date_str)
+    return (sale - (run_date or date.today())).days if sale else None
 
 
 def urgency_score(sale_date_str: str, run_date: date = None) -> int:
@@ -335,7 +336,7 @@ def _build_notes(
 
     if equity_conf == "dead" and mao is not None and mao <= 0:
         notes.append(
-            "Owes more than ARV minus repairs — no equity for standard wholesale"
+            "No equity for standard wholesale — nothing left after repairs and the fee (loan balance not known)"
         )
         if assessed_value:
             notes.append(

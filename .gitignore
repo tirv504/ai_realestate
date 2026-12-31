@@ -13,3 +13,9 @@ __pycache__/
 .claude/
 
 real_acct.txt
+
+# Fictional trial data is safe to share; timing results stay local
+!trial/*.txt
+!trial/*.csv
+trial/results.json
+shortlist.html

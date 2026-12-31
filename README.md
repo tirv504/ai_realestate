@@ -184,6 +184,18 @@ Leads without a property value rank low. Scraped CSVs don't have one, so the sco
 
 ---
 
+### `shortlist.py` — Weekly Foreclosure Shortlist
+
+Turns the scraper's CSV into one printable page. Each property is kept, sent to a person to review, or skipped with a reason, and every number shows whether it is on record or an estimate and where it came from. It has no phone numbers.
+
+```bash
+python shortlist.py --input foreclosures_may2026_v2.csv --hcad real_acct.txt
+```
+
+The V1 proof (10 fictional leads, answer key, timed benchmark and wholesaler conversation) is in [`trial/`](trial/README.md).
+
+---
+
 ### `offer_estimator.py` — MAO Calculator + AI Deal Breakdown
 
 CLI tool that calculates Maximum Allowable Offer and generates a plain-English deal analysis using Claude.
