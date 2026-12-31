@@ -1,0 +1,11 @@
+lead,decision,name,property_address,sale_date,market_value,year_built,sqft,arv,repairs,offer,why
+A1,keep,JANE EXAMPLE,"4102 Fictional Oak Dr, Houston, TX 77084",2027-02-02,240000,1995,1800,264000,27000,147800,"264000 x 70% = 184800; less 1800 sqft x $15 = 27000; less 10000"
+A2,keep,ROBERT SAMPLE,"815 Sample Creek Lane, Houston, TX 77044",2027-01-05,160000,1972,1500,176000,30000,83200,"176000 x 70% = 123200; less 1500 sqft x $20 = 30000; less 10000. The Lender Tower address is the loan servicer"
+A3,skip,MARIA PLACEHOLDER,"2203 Madeup Pine St, Houston, TX 77016",2026-12-01,,,,,,,"The sale already happened"
+A4,skip,SAMUEL TESTCASE,"67 Pretend Rd, Houston, TX 77028",2027-02-02,60000,1950,2000,66000,40000,-3800,"66000 x 70% = 46200; less 2000 sqft x $20 = 40000; less 10000. No workable offer"
+A5,review,DANA MOCKUP,"1450 Invented Blvd Unit 12, Houston, TX 77057",2027-02-02,,,,,,,"A single condo unit; the county row is the whole building"
+B1,keep,PETER STORYLINE,"938 Storybook Way, Houston, TX 77095",2027-02-02,310000,2003,2400,341000,36000,192700,"341000 x 70% = 238700; less 2400 sqft x $15 = 36000; less 10000"
+B2,keep,LINDA PROTOTYPE,"5120 Makebelieve Street, Houston, TX 77022",2027-01-05,118000,1968,1250,129800,25000,55860,"129800 x 70% = 90860; less 1250 sqft x $20 = 25000; less 10000. The Trustee Park address is the trustee"
+B3,skip,PETER STORYLINE,"938 Storybook Way, Houston, TX 77095",2027-02-02,,,,,,,"Second notice for the same property and sale as B1"
+B4,skip,ALAN DUMMY,"3315 Imaginary Ave, Houston, TX 77026",2027-02-02,75000,1958,2000,82500,40000,7750,"82500 x 70% = 57750; less 2000 sqft x $20 = 40000 leaves 17750, which is 24% of market value and under the 25% cutoff"
+B5,review,GRACE NOTREAL,"702 Nonesuch Ct, Houston, TX 77049",2027-02-02,,,,,,,"County has no year built or size, so repairs can't be estimated"
